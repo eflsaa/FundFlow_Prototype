@@ -1,0 +1,652 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOfficer() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/operations_officers/$(request.auth.uid)) ||
+        (
+          request.auth.token.get('email', '') in ['ops@fundflow.my', 's75412@ocean.umt.edu.my'] &&
+          request.auth.token.get('email_verified', false) == true
+        )
+      );
+    }
+
+    function isApprovedConsultant() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/financial_consultants/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/financial_consultants/$(request.auth.uid)).data.approval_status == 'APPROVED';
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalInt(data, key) {
+      return !(key in data) || (data[key] is int && data[key] >= 0);
+    }
+
+    // --- ENTITY VALIDATORS (1:1 with ERD) ---
+    function isValidUser(data) {
+      return data.user_id is string && data.user_id.size() >= 1 && data.user_id.size() <= 128 &&
+        isOptionalString(data, 'username', 40) &&
+        isOptionalString(data, 'full_name', 80) &&
+        isOptionalString(data, 'display_name', 80) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'phone_number', 24) &&
+        isOptionalString(data, 'date_of_birth', 20) &&
+        isOptionalString(data, 'gender', 24) &&
+        isOptionalString(data, 'profile_photo_key', 160) &&
+        isOptionalString(data, 'profile_photo_data', 450000) &&
+        data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8 &&
+        data.monthly_income_target is number && data.monthly_income_target >= 0 && data.monthly_income_target <= 100000000 &&
+        isValidTimestamp(data.created_at) &&
+        isValidTimestamp(data.updated_at);
+    }
+
+    function isValidSubscription(data) {
+      return data.subscription_id is string && data.subscription_id.size() >= 1 && data.subscription_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        data.plan_type in ['FREE', 'PRO', 'STUDENT'] &&
+        data.status in ['ACTIVE', 'CANCELLED', 'EXPIRED'] &&
+        data.start_date_millis is int && data.start_date_millis > 0 &&
+        isOptionalInt(data, 'end_date_millis') &&
+        isValidTimestamp(data.updated_at);
+    }
+
+    function isValidPayment(data) {
+      return data.payment_id is string && data.payment_id.size() >= 1 && data.payment_id.size() <= 128 &&
+        data.subscription_id is string && data.subscription_id.size() >= 1 && data.subscription_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        data.payment_reference is string && data.payment_reference.size() >= 1 && data.payment_reference.size() <= 100 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 100000000 &&
+        data.status in ['PENDING', 'SUCCESS', 'FAILED', 'CANCELLED'] &&
+        isValidTimestamp(data.payment_date);
+    }
+
+    function isValidSavingsBalance(data) {
+      return data.balance_id is string && data.balance_id.size() >= 1 && data.balance_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000000 &&
+        isValidTimestamp(data.updated_at);
+    }
+
+    function isValidExpenseRecord(data) {
+      return data.expense_id is string && data.expense_id.size() >= 1 && data.expense_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        data.amount is number && data.amount > 0 && data.amount <= 100000000 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        isOptionalString(data, 'payment_method', 40) &&
+        isOptionalString(data, 'note', 240) &&
+        data.expense_date_millis is int && data.expense_date_millis > 0 &&
+        isValidTimestamp(data.created_at) &&
+        isValidTimestamp(data.updated_at);
+    }
+
+    function isValidFinancialPlan(data) {
+      return data.plan_id is string && data.plan_id.size() >= 1 && data.plan_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        isOptionalString(data, 'forecast_id', 128) &&
+        data.plan_type in ['BUDGET', 'SAVINGS_GOAL'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.start_date_millis is int && data.start_date_millis > 0 &&
+        data.end_date_millis is int && data.end_date_millis >= data.start_date_millis &&
+        isValidTimestamp(data.created_at) &&
+        isValidTimestamp(data.updated_at);
+    }
+
+    function isValidBudget(data) {
+      return data.plan_id is string && data.plan_id.size() >= 1 && data.plan_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        data.limit_amount is number && data.limit_amount > 0 && data.limit_amount <= 100000000 &&
+        data.period_key is string && data.period_key.size() >= 4 && data.period_key.size() <= 16 &&
+        isValidTimestamp(data.updated_at);
+    }
+
+    function isValidSavingsGoal(data) {
+      return data.plan_id is string && data.plan_id.size() >= 1 && data.plan_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        data.target_amount is number && data.target_amount > 0 && data.target_amount <= 100000000 &&
+        data.allocated_savings is number && data.allocated_savings >= 0 && data.allocated_savings <= 100000000 &&
+        data.priority in ['HIGH', 'MEDIUM', 'LOW'] &&
+        isOptionalString(data, 'note', 240) &&
+        isValidTimestamp(data.updated_at);
+    }
+
+    function isValidExpenseForecast(data) {
+      return data.forecast_id is string && data.forecast_id.size() >= 1 && data.forecast_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        data.predicted_amount is number && data.predicted_amount >= 0 && data.predicted_amount <= 100000000 &&
+        data.period_start_millis is int && data.period_start_millis > 0 &&
+        data.period_end_millis is int && data.period_end_millis >= data.period_start_millis &&
+        isOptionalString(data, 'summary', 2000) &&
+        isOptionalString(data, 'ai_summary', 4000) &&
+        isOptionalString(data, 'saving_tips', 4000) &&
+        isValidTimestamp(data.generated_at);
+    }
+
+    function isValidStudentRequest(data) {
+      return data.request_id is string && data.request_id.size() >= 1 && data.request_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        data.applicant_name is string && data.applicant_name.size() >= 1 && data.applicant_name.size() <= 80 &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        isOptionalString(data, 'reviewed_by', 128) &&
+        isOptionalString(data, 'institution_name', 120) &&
+        isOptionalString(data, 'matric_id', 40) &&
+        isOptionalString(data, 'student_id_number', 40) &&
+        isOptionalString(data, 'student_email', 160) &&
+        isOptionalString(data, 'document_key', 160) &&
+        isOptionalString(data, 'proof_image_data', 450000) &&
+        isOptionalString(data, 'review_reason', 300) &&
+        isValidTimestamp(data.submitted_at) &&
+        isValidTimestamp(data.updated_at);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isValidConsultantApplication(data) {
+      return data.application_id is string && data.application_id.size() >= 1 && data.application_id.size() <= 128 &&
+        data.user_id is string && data.user_id.size() >= 1 && data.user_id.size() <= 128 &&
+        data.full_name is string && data.full_name.size() >= 1 && data.full_name.size() <= 80 &&
+        isOptionalString(data, 'identity_no', 40) &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'phone_number', 24) &&
+        isOptionalString(data, 'photo_key', 160) &&
+        isOptionalString(data, 'photo_data', 350000) &&
+        isOptionalString(data, 'id_document_key', 160) &&
+        isOptionalString(data, 'id_document_data', 350000) &&
+        isOptionalString(data, 'regulatory_category', 60) &&
+        isOptionalString(data, 'license_type', 60) &&
+        isOptionalString(data, 'license_no', 60) &&
+        isOptionalString(data, 'license_number', 60) &&
+        isOptionalInt(data, 'license_expiry_millis') &&
+        isOptionalString(data, 'firm_name', 120) &&
+        isOptionalString(data, 'qualification', 160) &&
+        isOptionalString(data, 'principal_firm', 120) &&
+        isOptionalString(data, 'license_cert_key', 160) &&
+        isOptionalString(data, 'license_cert_data', 350000) &&
+        isOptionalString(data, 'qualification_doc_key', 160) &&
+        isOptionalString(data, 'qualification_doc_data', 350000) &&
+        (!('qualifications' in data) || (data.qualifications is list && data.qualifications.size() <= 12)) &&
+        (!('years_experience' in data) || (data.years_experience is int && data.years_experience >= 0 && data.years_experience <= 80)) &&
+        isOptionalString(data, 'credential_number', 60) &&
+        data.specialization is string && data.specialization.size() >= 1 && data.specialization.size() <= 80 &&
+        data.bio is string && data.bio.size() >= 1 && data.bio.size() <= 400 &&
+        isOptionalBool(data, 'fit_proper_declared') &&
+        isOptionalBool(data, 'terms_accepted') &&
+        isOptionalBool(data, 'accuracy_confirmed') &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        isOptionalString(data, 'reviewed_by', 128) &&
+        isOptionalString(data, 'document_key', 160) &&
+        isOptionalString(data, 'verification_image_data', 450000) &&
+        isOptionalString(data, 'review_reason', 300) &&
+        isValidTimestamp(data.submitted_at) &&
+        isValidTimestamp(data.updated_at);
+    }
+
+    function isValidApplicationDocument(data) {
+      return data.document_id is string && data.document_id.size() >= 1 && data.document_id.size() <= 128 &&
+        data.application_id is string && data.application_id.size() >= 1 && data.application_id.size() <= 128 &&
+        data.doc_type is string && data.doc_type.size() >= 1 && data.doc_type.size() <= 60 &&
+        data.file_key is string && data.file_key.size() >= 1 && data.file_key.size() <= 160 &&
+        isOptionalString(data, 'file_data', 450000) &&
+        isValidTimestamp(data.uploaded_at);
+    }
+
+    function isValidConsultation(data) {
+      return data.consultation_id is string && data.consultation_id.size() >= 1 && data.consultation_id.size() <= 128 &&
+        data.holder_id is string && data.holder_id.size() >= 1 && data.holder_id.size() <= 128 &&
+        data.holder_name is string && data.holder_name.size() >= 1 && data.holder_name.size() <= 80 &&
+        isOptionalString(data, 'consultant_id', 128) &&
+        isOptionalString(data, 'consultant_name', 80) &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 100 &&
+        data.question is string && data.question.size() >= 1 && data.question.size() <= 800 &&
+        (!('shared_data' in data) || (data.shared_data is list && data.shared_data.size() <= 10)) &&
+        isOptionalString(data, 'shared_data_summary', 4000) &&
+        (!('consent_at' in data) || data.consent_at == null || isValidTimestamp(data.consent_at)) &&
+        data.status in ['OPEN', 'ACTIVE', 'DECLINED', 'CLOSED'] &&
+        isValidTimestamp(data.created_at) &&
+        isValidTimestamp(data.updated_at);
+    }
+
+
+    function isValidChatMessage(data) {
+      return data.message_id is string && data.message_id.size() >= 1 && data.message_id.size() <= 128 &&
+        data.consultation_id is string && data.consultation_id.size() >= 1 && data.consultation_id.size() <= 128 &&
+        data.sender_id is string && data.sender_id.size() >= 1 && data.sender_id.size() <= 128 &&
+        data.sender_name is string && data.sender_name.size() >= 1 && data.sender_name.size() <= 80 &&
+        data.sender_role in ['CLIENT', 'CONSULTANT'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 1000 &&
+        data.participant_uids is list && data.participant_uids.size() >= 1 && data.participant_uids.size() <= 2 &&
+        data.participant_uids[0] is string &&
+        isValidTimestamp(data.timestamp);
+    }
+
+    // --- ACTOR & ROLE TABLES ---
+    match /operations_officers/{officerId} {
+      allow get: if isOwner(officerId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /user_roles/{roleDocId} {
+      allow get: if isSignedIn() && (existing().user_id == request.auth.uid || isOfficer());
+      allow list: if isSignedIn() && (existing().user_id == request.auth.uid || isOfficer());
+      allow create: if isSignedIn() && isValidId(roleDocId) && (
+        (
+          incoming().user_id == request.auth.uid &&
+          incoming().role == 'PERSONAL_ACCOUNT_HOLDER' &&
+          roleDocId == request.auth.uid + '_PERSONAL_ACCOUNT_HOLDER' &&
+          isValidTimestamp(incoming().granted_at)
+        ) ||
+        (
+          isOfficer() &&
+          incoming().role in ['PERSONAL_ACCOUNT_HOLDER', 'FINANCIAL_CONSULTANT', 'OPERATIONS_OFFICER'] &&
+          isValidTimestamp(incoming().granted_at)
+        )
+      );
+      allow update: if false;
+      allow delete: if isSignedIn() && (existing().user_id == request.auth.uid || isOfficer());
+    }
+
+    match /personal_account_holders/{holderId} {
+      allow get: if isOwner(holderId) || isOfficer();
+      allow list: if isOfficer();
+      allow create: if isOwner(holderId) && isValidId(holderId) &&
+        incoming().holder_id == request.auth.uid &&
+        incoming().user_id == request.auth.uid &&
+        isValidTimestamp(incoming().created_at);
+      allow update: if false;
+      allow delete: if isOwner(holderId);
+    }
+
+    match /financial_consultants/{consultantId} {
+      allow get: if isSignedIn() && (isOwner(consultantId) || isOfficer() || existing().approval_status == 'APPROVED');
+      allow list: if isSignedIn() && (isOfficer() || existing().approval_status == 'APPROVED');
+      allow create: if isOfficer() && isValidId(consultantId) &&
+        incoming().consultant_id == consultantId &&
+        incoming().user_id == consultantId &&
+        isOptionalString(incoming(), 'application_id', 128) &&
+        isOptionalString(incoming(), 'specialization', 80) &&
+        isOptionalString(incoming(), 'bio', 400) &&
+        (!('years_experience' in incoming()) || (incoming().years_experience is int && incoming().years_experience >= 0 && incoming().years_experience <= 80)) &&
+        incoming().approval_status in ['PENDING', 'APPROVED', 'REJECTED', 'REMOVED'] &&
+        (!('last_active_at' in incoming()) || incoming().last_active_at == null || isValidTimestamp(incoming().last_active_at)) &&
+        isValidTimestamp(incoming().updated_at);
+      allow update: if isValidId(consultantId) && (
+        (
+          isOfficer() &&
+          incoming().consultant_id == existing().consultant_id &&
+          incoming().user_id == existing().user_id &&
+          isOptionalString(incoming(), 'specialization', 80) &&
+          isOptionalString(incoming(), 'bio', 400) &&
+          (!('years_experience' in incoming()) || (incoming().years_experience is int && incoming().years_experience >= 0 && incoming().years_experience <= 80)) &&
+          incoming().approval_status in ['PENDING', 'APPROVED', 'REJECTED', 'REMOVED'] &&
+          (!('last_active_at' in incoming()) || incoming().last_active_at == null || isValidTimestamp(incoming().last_active_at)) &&
+          (!('inactivity_notice_sent_at' in incoming()) || incoming().inactivity_notice_sent_at == null || isValidTimestamp(incoming().inactivity_notice_sent_at)) &&
+          (!('removed_at' in incoming()) || incoming().removed_at == null || isValidTimestamp(incoming().removed_at)) &&
+          isOptionalString(incoming(), 'removed_reason', 300) &&
+          isValidTimestamp(incoming().updated_at)
+        ) ||
+        (
+          isOwner(consultantId) &&
+          existing().approval_status == 'APPROVED' &&
+          incoming().consultant_id == existing().consultant_id &&
+          incoming().user_id == existing().user_id &&
+          incoming().approval_status == existing().approval_status &&
+          isValidTimestamp(incoming().updated_at) &&
+          (
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['last_active_at', 'inactivity_notice_sent_at', 'updated_at']) &&
+              isValidTimestamp(incoming().last_active_at) &&
+              (!('inactivity_notice_sent_at' in incoming()) || incoming().inactivity_notice_sent_at == null)
+            ) ||
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['resignation_requested', 'resignation_reason', 'resignation_requested_at', 'updated_at']) &&
+              incoming().resignation_requested == true &&
+              isOptionalString(incoming(), 'resignation_reason', 300) &&
+              isValidTimestamp(incoming().resignation_requested_at)
+            )
+          )
+        )
+      );
+      allow delete: if isOfficer();
+    }
+
+    // --- USERS & PRIVATE ERD SUBCOLLECTIONS ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isOfficer();
+      allow list: if isOfficer();
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        incoming().user_id == request.auth.uid &&
+        isValidUser(incoming());
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        incoming().user_id == existing().user_id &&
+        incoming().created_at == existing().created_at &&
+        isValidUser(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'full_name', 'display_name', 'name', 'phone_number', 'date_of_birth', 'gender',
+          'profile_photo_key', 'profile_photo_data', 'currency', 'monthly_income_target', 'updated_at'
+        ]);
+
+      allow delete: if isOwner(userId);
+
+      match /subscriptions/{subscriptionId} {
+        allow get: if (isOwner(userId) || isOfficer()) && isValidId(subscriptionId);
+        allow list: if isOwner(userId) || isOfficer();
+        allow create, update: if (isOwner(userId) || isOfficer()) && isValidId(subscriptionId) &&
+          incoming().holder_id == userId &&
+          isValidSubscription(incoming()) &&
+          (
+            isOfficer() ||
+            incoming().plan_type in ['FREE', 'PRO'] ||
+            incoming().status == 'CANCELLED' ||
+            (
+              incoming().plan_type == 'STUDENT' &&
+              exists(/databases/$(database)/documents/student_subscription_requests/$(userId)) &&
+              get(/databases/$(database)/documents/student_subscription_requests/$(userId)).data.status == 'APPROVED'
+            )
+          );
+        allow delete: if isOwner(userId) && isValidId(subscriptionId);
+      }
+
+      match /payments/{paymentId} {
+        allow get: if (isOwner(userId) || isOfficer()) && isValidId(paymentId);
+        allow list: if isOwner(userId) || isOfficer();
+        allow create: if isOwner(userId) && isValidId(paymentId) &&
+          incoming().holder_id == userId &&
+          isValidPayment(incoming());
+        allow update, delete: if false;
+      }
+
+      match /current_balances/{balanceId} {
+        allow get: if isOwner(userId) && isValidId(balanceId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(balanceId) &&
+          incoming().holder_id == userId &&
+          isValidSavingsBalance(incoming());
+        allow delete: if isOwner(userId) && isValidId(balanceId);
+      }
+
+      match /savings_balances/{balanceId} {
+        allow get: if isOwner(userId) && isValidId(balanceId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(balanceId) &&
+          incoming().holder_id == userId &&
+          isValidSavingsBalance(incoming());
+        allow delete: if isOwner(userId) && isValidId(balanceId);
+      }
+
+      match /expense_records/{expenseId} {
+        allow get: if isOwner(userId) && isValidId(expenseId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(expenseId) &&
+          incoming().holder_id == userId &&
+          isValidExpenseRecord(incoming());
+        allow update: if isOwner(userId) && isValidId(expenseId) &&
+          incoming().holder_id == existing().holder_id &&
+          incoming().created_at == existing().created_at &&
+          isValidExpenseRecord(incoming());
+        allow delete: if isOwner(userId) && isValidId(expenseId);
+      }
+
+      match /financial_plans/{planId} {
+        allow get: if isOwner(userId) && isValidId(planId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(planId) &&
+          incoming().holder_id == userId &&
+          isValidFinancialPlan(incoming());
+        allow delete: if isOwner(userId) && isValidId(planId);
+      }
+
+      match /budgets/{planId} {
+        allow get: if isOwner(userId) && isValidId(planId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(planId) &&
+          incoming().holder_id == userId &&
+          isValidBudget(incoming());
+        allow delete: if isOwner(userId) && isValidId(planId);
+      }
+
+      match /savings_goals/{planId} {
+        allow get: if isOwner(userId) && isValidId(planId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(planId) &&
+          incoming().holder_id == userId &&
+          isValidSavingsGoal(incoming());
+        allow delete: if isOwner(userId) && isValidId(planId);
+      }
+
+      match /expense_forecasts/{forecastId} {
+        allow get: if isOwner(userId) && isValidId(forecastId);
+        allow list: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(forecastId) &&
+          incoming().holder_id == userId &&
+          isValidExpenseForecast(incoming());
+        allow delete: if isOwner(userId) && isValidId(forecastId);
+      }
+    }
+
+    // --- STUDENT SUBSCRIPTION REQUESTS (UC-002) ---
+    match /student_subscription_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (existing().holder_id == request.auth.uid || isOfficer());
+      allow list: if isSignedIn() && (existing().holder_id == request.auth.uid || isOfficer());
+      allow create: if isSignedIn() && isValidId(requestId) &&
+        incoming().holder_id == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        !('reviewed_by' in incoming()) &&
+        !('review_reason' in incoming()) &&
+        isValidStudentRequest(incoming());
+      allow update: if isSignedIn() && isValidId(requestId) &&
+        incoming().holder_id == existing().holder_id &&
+        incoming().submitted_at == existing().submitted_at &&
+        isValidStudentRequest(incoming()) &&
+        (
+          (
+            isOfficer() &&
+            existing().status == 'PENDING' &&
+            incoming().status in ['APPROVED', 'REJECTED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewed_by', 'review_reason', 'updated_at'])
+          ) ||
+          (
+            existing().holder_id == request.auth.uid &&
+            existing().status == 'REJECTED' &&
+            incoming().status == 'PENDING' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'institution_name', 'matric_id', 'student_id_number', 'student_email',
+              'document_key', 'proof_image_data', 'status', 'review_reason', 'updated_at'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(requestId) && (existing().holder_id == request.auth.uid || isOfficer());
+    }
+
+    // --- CONSULTANT APPLICATIONS (UC-005) ---
+    match /consultant_applications/{applicationId} {
+      allow get: if isSignedIn() && isValidId(applicationId) && (request.auth.uid == applicationId || isOfficer());
+      allow list: if isSignedIn() && (isOfficer() || existing().user_id == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(applicationId) &&
+        request.auth.uid == applicationId &&
+        incoming().user_id == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        !('reviewed_by' in incoming()) &&
+        !('review_reason' in incoming()) &&
+        isValidConsultantApplication(incoming());
+      allow update: if isSignedIn() && isValidId(applicationId) &&
+        incoming().user_id == existing().user_id &&
+        incoming().submitted_at == existing().submitted_at &&
+        isValidConsultantApplication(incoming()) &&
+        (
+          (
+            isOfficer() &&
+            incoming().status in ['APPROVED', 'REJECTED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewed_by', 'review_reason', 'updated_at'])
+          ) ||
+          (
+            request.auth.uid == applicationId &&
+            existing().status == 'REJECTED' &&
+            incoming().status == 'PENDING' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'full_name', 'identity_no', 'email', 'phone_number',
+              'photo_key', 'photo_data', 'id_document_key', 'id_document_data',
+              'regulatory_category', 'license_type', 'license_no', 'license_number', 'license_expiry_millis',
+              'firm_name', 'principal_firm', 'license_cert_key', 'license_cert_data',
+              'years_experience', 'bio', 'specialization', 'qualifications', 'qualification',
+              'qualification_doc_key', 'qualification_doc_data',
+              'fit_proper_declared', 'terms_accepted', 'accuracy_confirmed',
+              'credential_number', 'document_key', 'verification_image_data',
+              'status', 'review_reason', 'updated_at'
+            ])
+          )
+        );
+      allow delete: if isOfficer() && isValidId(applicationId);
+
+      // Child table: APPLICATION_QUALIFICATION (ERD)
+      match /application_qualifications/{qualificationId} {
+        allow get: if isSignedIn() && isValidId(qualificationId) && (request.auth.uid == applicationId || isOfficer());
+        allow list: if isSignedIn() && (request.auth.uid == applicationId || isOfficer());
+        allow create: if isSignedIn() && isValidId(qualificationId) &&
+          request.auth.uid == applicationId &&
+          incoming().application_id == applicationId &&
+          incoming().qualification is string && incoming().qualification.size() >= 1 && incoming().qualification.size() <= 60;
+        allow delete: if isSignedIn() && isValidId(qualificationId) && (request.auth.uid == applicationId || isOfficer());
+        allow update: if false;
+      }
+
+      // Child table: APPLICATION_DOCUMENTS (separate uploads per consultant application)
+      match /application_documents/{documentId} {
+        allow get: if isSignedIn() && isValidId(documentId) && (request.auth.uid == applicationId || isOfficer());
+        allow list: if isSignedIn() && (request.auth.uid == applicationId || isOfficer());
+        allow create: if isSignedIn() && isValidId(documentId) &&
+          request.auth.uid == applicationId &&
+          incoming().application_id == applicationId &&
+          isValidApplicationDocument(incoming());
+        allow delete: if isSignedIn() && isValidId(documentId) && (request.auth.uid == applicationId || isOfficer());
+        allow update: if false;
+      }
+    }
+
+    // --- CONSULTATIONS & CHAT MESSAGES (UC-004) ---
+    match /consultations/{consultationId} {
+      allow get: if isSignedIn() && isValidId(consultationId) && (
+        existing().holder_id == request.auth.uid ||
+        ('consultant_id' in existing() && existing().consultant_id == request.auth.uid) ||
+        (existing().status == 'OPEN' && isApprovedConsultant()) ||
+        isOfficer()
+      );
+      allow list: if isSignedIn() && (
+        existing().holder_id == request.auth.uid ||
+        ('consultant_id' in existing() && existing().consultant_id == request.auth.uid) ||
+        isOfficer() ||
+        (existing().status == 'OPEN' && isApprovedConsultant())
+      );
+      allow create: if isSignedIn() && isValidId(consultationId) &&
+        incoming().holder_id == request.auth.uid &&
+        incoming().status == 'OPEN' &&
+        isValidConsultation(incoming());
+      allow update: if isSignedIn() && isValidId(consultationId) &&
+        existing().status in ['OPEN', 'ACTIVE'] &&
+        incoming().holder_id == existing().holder_id &&
+        incoming().created_at == existing().created_at &&
+        isValidConsultation(incoming()) &&
+        (
+          isOfficer() ||
+          (
+            isApprovedConsultant() &&
+            existing().status == 'OPEN' &&
+            incoming().status in ['ACTIVE', 'DECLINED'] &&
+            incoming().consultant_id == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['consultant_id', 'consultant_name', 'status', 'updated_at'])
+          ) ||
+          (
+            (existing().holder_id == request.auth.uid || ('consultant_id' in existing() && existing().consultant_id == request.auth.uid)) &&
+            incoming().status == 'CLOSED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updated_at'])
+          )
+        );
+      allow delete: if isOfficer() && isValidId(consultationId);
+
+      // Child table: CONSULTATION_SHARED_DATA (ERD)
+      match /consultation_shared_data/{dataType} {
+        allow get, list: if isSignedIn() && (
+          get(/databases/$(database)/documents/consultations/$(consultationId)).data.holder_id == request.auth.uid ||
+          ('consultant_id' in get(/databases/$(database)/documents/consultations/$(consultationId)).data &&
+            get(/databases/$(database)/documents/consultations/$(consultationId)).data.consultant_id == request.auth.uid) ||
+          isOfficer()
+        );
+        allow create: if isSignedIn() && isValidId(dataType) &&
+          incoming().consultation_id == consultationId &&
+          incoming().data_type in ['CURRENT_BALANCE', 'EXPENSE_RECORDS', 'FINANCIAL_PLANS', 'BUDGETS', 'SAVINGS_GOALS', 'EXPENSE_FORECASTS'] &&
+          isValidTimestamp(incoming().consented_at) &&
+          getAfter(/databases/$(database)/documents/consultations/$(consultationId)).data.holder_id == request.auth.uid;
+        allow delete: if isSignedIn() && (
+          get(/databases/$(database)/documents/consultations/$(consultationId)).data.holder_id == request.auth.uid ||
+          isOfficer()
+        );
+        allow update: if false;
+      }
+
+      match /chat_messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(messageId) && (
+          request.auth.uid in existing().participant_uids || isOfficer()
+        );
+        allow list: if isSignedIn() && (
+          request.auth.uid in existing().participant_uids || isOfficer()
+        );
+        allow create: if isSignedIn() && isValidId(messageId) &&
+          incoming().sender_id == request.auth.uid &&
+          incoming().consultation_id == consultationId &&
+          request.auth.uid in incoming().participant_uids &&
+          isValidChatMessage(incoming()) &&
+          get(/databases/$(database)/documents/consultations/$(consultationId)).data.status == 'ACTIVE' &&
+          (
+            (
+              get(/databases/$(database)/documents/consultations/$(consultationId)).data.holder_id == request.auth.uid &&
+              incoming().sender_role == 'CLIENT'
+            ) ||
+            (
+              get(/databases/$(database)/documents/consultations/$(consultationId)).data.consultant_id == request.auth.uid &&
+              incoming().sender_role == 'CONSULTANT'
+            )
+          );
+        allow update, delete: if false;
+      }
+    }
+  }
+}

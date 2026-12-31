@@ -1,0 +1,6 @@
+{
+  "name": "FundFlow",
+  "description": "Personal budget planning, income and expense tracking, savings goals, AI forecast guidance, and financial consultant support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

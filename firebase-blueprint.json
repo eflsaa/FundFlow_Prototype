@@ -1,0 +1,367 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Core authenticated user profile (ERD: USER).",
+      "type": "object",
+      "properties": {
+        "user_id": { "type": "string", "description": "PK / Firebase Auth UID." },
+        "username": { "type": "string", "description": "UK optional account username." },
+        "email": { "type": "string", "description": "UK email address (private PII)." },
+        "full_name": { "type": "string", "description": "Optional legal full name." },
+        "display_name": { "type": "string", "description": "Display name shown across the app." },
+        "name": { "type": "string", "description": "Alias synced with display_name." },
+        "phone_number": { "type": "string", "description": "Optional phone number (private PII)." },
+        "date_of_birth": { "type": "string", "description": "Optional date of birth (YYYY-MM-DD)." },
+        "gender": { "type": "string", "description": "Optional gender selection." },
+        "profile_photo_key": { "type": "string", "description": "Optional profile photo filename/key." },
+        "profile_photo_data": { "type": "string", "description": "Compressed base64 profile photo image." },
+        "currency": { "type": "string", "description": "Preferred currency code (e.g. MYR)." },
+        "monthly_income_target": { "type": "number", "description": "Monthly income target for 50/30/20 starter rule." },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["user_id", "name", "currency", "monthly_income_target", "created_at", "updated_at"]
+    },
+    "UserRole": {
+      "title": "UserRole",
+      "description": "Role assignment join entity (ERD: USER_ROLE).",
+      "type": "object",
+      "properties": {
+        "user_id": { "type": "string" },
+        "role": { "type": "string", "enum": ["PERSONAL_ACCOUNT_HOLDER", "OPERATIONS_OFFICER", "FINANCIAL_CONSULTANT"] },
+        "granted_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["user_id", "role", "granted_at"]
+    },
+    "PersonalAccountHolder": {
+      "title": "PersonalAccountHolder",
+      "description": "Personal account holder actor record (ERD: PERSONAL_ACCOUNT_HOLDER).",
+      "type": "object",
+      "properties": {
+        "holder_id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "created_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["holder_id", "user_id", "created_at"]
+    },
+    "OperationsOfficer": {
+      "title": "FundFlowOperationsOfficer",
+      "description": "Operations Officer actor record (ERD: FUNDFLOW_OPERATIONS_OFFICER).",
+      "type": "object",
+      "properties": {
+        "officer_id": { "type": "string" },
+        "user_id": { "type": "string" }
+      },
+      "required": ["officer_id", "user_id"]
+    },
+    "FinancialConsultant": {
+      "title": "FinancialConsultant",
+      "description": "Verified financial consultant actor record (ERD: FINANCIAL_CONSULTANT).",
+      "type": "object",
+      "properties": {
+        "consultant_id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "application_id": { "type": "string", "description": "FK, UK -> CONSULTANT_APPLICATION.applicationId." },
+        "full_name": { "type": "string" },
+        "specialization": { "type": "string" },
+        "bio": { "type": "string" },
+        "years_experience": { "type": "integer" },
+        "approval_status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "REMOVED"] },
+        "last_active_at": { "type": "string", "format": "date-time" },
+        "resignation_requested": { "type": "boolean" },
+        "resignation_reason": { "type": "string" },
+        "resignation_requested_at": { "type": "string", "format": "date-time" },
+        "inactivity_notice_sent_at": { "type": "string", "format": "date-time" },
+        "removed_at": { "type": "string", "format": "date-time" },
+        "removed_reason": { "type": "string" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["consultant_id", "user_id", "full_name", "approval_status", "updated_at"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Account holder subscription plan (ERD: SUBSCRIPTION).",
+      "type": "object",
+      "properties": {
+        "subscription_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "plan_type": { "type": "string", "enum": ["FREE", "PRO", "STUDENT"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "CANCELLED", "EXPIRED"] },
+        "start_date_millis": { "type": "integer" },
+        "end_date_millis": { "type": "integer" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subscription_id", "holder_id", "plan_type", "status", "start_date_millis", "updated_at"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Subscription payment record (ERD: PAYMENT).",
+      "type": "object",
+      "properties": {
+        "payment_id": { "type": "string" },
+        "subscription_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "payment_reference": { "type": "string" },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "SUCCESS", "FAILED", "CANCELLED"] },
+        "payment_date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["payment_id", "subscription_id", "holder_id", "payment_reference", "amount", "status", "payment_date"]
+    },
+    "CurrentBalance": {
+      "title": "CurrentBalance",
+      "description": "Current balance record (ERD: CURRENT_BALANCE).",
+      "type": "object",
+      "properties": {
+        "balance_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "amount": { "type": "number" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["balance_id", "holder_id", "amount", "updated_at"]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Personal expense entry (ERD: EXPENSE_RECORD).",
+      "type": "object",
+      "properties": {
+        "expense_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "amount": { "type": "number" },
+        "category": { "type": "string" },
+        "payment_method": { "type": "string" },
+        "note": { "type": "string" },
+        "expense_date_millis": { "type": "integer" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["expense_id", "holder_id", "amount", "category", "expense_date_millis", "created_at", "updated_at"]
+    },
+    "ExpenseForecast": {
+      "title": "ExpenseForecast",
+      "description": "Generated expense forecast (ERD: EXPENSE_FORECAST).",
+      "type": "object",
+      "properties": {
+        "forecast_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "predicted_amount": { "type": "number" },
+        "period_start_millis": { "type": "integer" },
+        "period_end_millis": { "type": "integer" },
+        "summary": { "type": "string" },
+        "ai_summary": { "type": "string" },
+        "saving_tips": { "type": "string" },
+        "generated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["forecast_id", "holder_id", "predicted_amount", "period_start_millis", "period_end_millis", "generated_at"]
+    },
+    "FinancialPlan": {
+      "title": "FinancialPlan",
+      "description": "Base financial plan record (ERD: FINANCIAL_PLAN).",
+      "type": "object",
+      "properties": {
+        "plan_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "forecast_id": { "type": "string" },
+        "plan_type": { "type": "string", "enum": ["BUDGET", "SAVINGS_GOAL"] },
+        "title": { "type": "string" },
+        "start_date_millis": { "type": "integer" },
+        "end_date_millis": { "type": "integer" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plan_id", "holder_id", "plan_type", "title", "start_date_millis", "end_date_millis", "created_at", "updated_at"]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "Budget subtype (ERD: BUDGET).",
+      "type": "object",
+      "properties": {
+        "plan_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "category": { "type": "string" },
+        "limit_amount": { "type": "number" },
+        "period_key": { "type": "string" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plan_id", "holder_id", "category", "limit_amount", "period_key", "updated_at"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "SavingsGoal subtype (ERD: SAVINGS_GOAL).",
+      "type": "object",
+      "properties": {
+        "plan_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "target_amount": { "type": "number" },
+        "allocated_savings": { "type": "number" },
+        "priority": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
+        "note": { "type": "string" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plan_id", "holder_id", "target_amount", "allocated_savings", "priority", "updated_at"]
+    },
+    "StudentSubscriptionRequest": {
+      "title": "StudentSubscriptionRequest",
+      "description": "Student enrolment verification request (ERD: STUDENT_SUBSCRIPTION_REQUEST).",
+      "type": "object",
+      "properties": {
+        "request_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "reviewed_by": { "type": "string" },
+        "applicant_name": { "type": "string" },
+        "institution_name": { "type": "string" },
+        "matric_id": { "type": "string" },
+        "student_id_number": { "type": "string" },
+        "student_email": { "type": "string" },
+        "document_key": { "type": "string" },
+        "proof_image_data": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "review_reason": { "type": "string" },
+        "submitted_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["request_id", "holder_id", "applicant_name", "status", "submitted_at", "updated_at"]
+    },
+    "Consultation": {
+      "title": "Consultation",
+      "description": "Consultation request and session (ERD: CONSULTATION).",
+      "type": "object",
+      "properties": {
+        "consultation_id": { "type": "string" },
+        "holder_id": { "type": "string" },
+        "holder_name": { "type": "string" },
+        "consultant_id": { "type": "string" },
+        "consultant_name": { "type": "string" },
+        "topic": { "type": "string" },
+        "question": { "type": "string" },
+        "shared_data": { "type": "array", "description": "Selected SharedDataType values." },
+        "shared_data_summary": { "type": "string", "description": "Consented preview summary shown to assigned consultant." },
+        "consent_at": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["OPEN", "ACTIVE", "DECLINED", "CLOSED"] },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["consultation_id", "holder_id", "holder_name", "topic", "question", "status", "created_at", "updated_at"]
+    },
+    "ConsultationSharedData": {
+      "title": "ConsultationSharedData",
+      "description": "Consented shared data types per consultation (ERD: CONSULTATION_SHARED_DATA).",
+      "type": "object",
+      "properties": {
+        "consultation_id": { "type": "string" },
+        "data_type": { "type": "string", "enum": ["CURRENT_BALANCE", "EXPENSE_RECORDS", "FINANCIAL_PLANS", "BUDGETS", "SAVINGS_GOALS", "EXPENSE_FORECASTS"] },
+        "consented_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["consultation_id", "data_type", "consented_at"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Consultation chat message (ERD: CHAT_MESSAGE).",
+      "type": "object",
+      "properties": {
+        "message_id": { "type": "string" },
+        "consultation_id": { "type": "string" },
+        "sender_id": { "type": "string" },
+        "sender_name": { "type": "string" },
+        "sender_role": { "type": "string", "enum": ["CLIENT", "CONSULTANT"] },
+        "content": { "type": "string" },
+        "participant_uids": { "type": "array" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["message_id", "consultation_id", "sender_id", "sender_name", "sender_role", "content", "participant_uids", "timestamp"]
+    },
+    "ConsultantApplication": {
+      "title": "ConsultantApplication",
+      "description": "Financial consultant application for verification (ERD: CONSULTANT_APPLICATION).",
+      "type": "object",
+      "properties": {
+        "application_id": { "type": "string" },
+        "user_id": { "type": "string" },
+        "reviewed_by": { "type": "string" },
+        "full_name": { "type": "string" },
+        "identity_no": { "type": "string" },
+        "email": { "type": "string" },
+        "phone_number": { "type": "string" },
+        "photo_key": { "type": "string" },
+        "photo_data": { "type": "string" },
+        "id_document_key": { "type": "string" },
+        "id_document_data": { "type": "string" },
+        "regulatory_category": { "type": "string" },
+        "license_type": { "type": "string" },
+        "license_no": { "type": "string" },
+        "license_number": { "type": "string" },
+        "license_expiry_millis": { "type": "integer" },
+        "firm_name": { "type": "string" },
+        "principal_firm": { "type": "string" },
+        "license_cert_key": { "type": "string" },
+        "license_cert_data": { "type": "string" },
+        "years_experience": { "type": "integer" },
+        "bio": { "type": "string" },
+        "specialization": { "type": "string" },
+        "qualifications": { "type": "array" },
+        "qualification": { "type": "string" },
+        "qualification_doc_key": { "type": "string" },
+        "qualification_doc_data": { "type": "string" },
+        "fit_proper_declared": { "type": "boolean" },
+        "terms_accepted": { "type": "boolean" },
+        "accuracy_confirmed": { "type": "boolean" },
+        "credential_number": { "type": "string" },
+        "document_key": { "type": "string" },
+        "verification_image_data": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "review_reason": { "type": "string" },
+        "submitted_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["application_id", "user_id", "full_name", "specialization", "bio", "status", "submitted_at", "updated_at"]
+    },
+    "ApplicationQualification": {
+      "title": "ApplicationQualification",
+      "description": "Child table of qualifications per consultant application (ERD: APPLICATION_QUALIFICATION).",
+      "type": "object",
+      "properties": {
+        "application_id": { "type": "string" },
+        "qualification": { "type": "string" }
+      },
+      "required": ["application_id", "qualification"]
+    },
+    "ApplicationDocument": {
+      "title": "ApplicationDocument",
+      "description": "Individual verification document uploaded for a consultant application.",
+      "type": "object",
+      "properties": {
+        "document_id": { "type": "string" },
+        "application_id": { "type": "string" },
+        "doc_type": { "type": "string" },
+        "file_key": { "type": "string" },
+        "file_data": { "type": "string" },
+        "uploaded_at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["document_id", "application_id", "doc_type", "file_key", "uploaded_at"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/User" } },
+    "/user_roles/{roleDocId}": { "schema": { "$ref": "#/entities/UserRole" } },
+    "/personal_account_holders/{holderId}": { "schema": { "$ref": "#/entities/PersonalAccountHolder" } },
+    "/operations_officers/{officerId}": { "schema": { "$ref": "#/entities/OperationsOfficer" } },
+    "/financial_consultants/{consultantId}": { "schema": { "$ref": "#/entities/FinancialConsultant" } },
+    "/users/{userId}/subscriptions/{subscriptionId}": { "schema": { "$ref": "#/entities/Subscription" } },
+    "/users/{userId}/payments/{paymentId}": { "schema": { "$ref": "#/entities/Payment" } },
+    "/users/{userId}/current_balances/{balanceId}": { "schema": { "$ref": "#/entities/CurrentBalance" } },
+    "/users/{userId}/savings_balances/{balanceId}": { "schema": { "$ref": "#/entities/CurrentBalance" } },
+    "/users/{userId}/expense_records/{expenseId}": { "schema": { "$ref": "#/entities/ExpenseRecord" } },
+    "/users/{userId}/financial_plans/{planId}": { "schema": { "$ref": "#/entities/FinancialPlan" } },
+    "/users/{userId}/budgets/{planId}": { "schema": { "$ref": "#/entities/Budget" } },
+    "/users/{userId}/savings_goals/{planId}": { "schema": { "$ref": "#/entities/SavingsGoal" } },
+    "/users/{userId}/expense_forecasts/{forecastId}": { "schema": { "$ref": "#/entities/ExpenseForecast" } },
+    "/student_subscription_requests/{requestId}": { "schema": { "$ref": "#/entities/StudentSubscriptionRequest" } },
+    "/consultant_applications/{applicationId}": { "schema": { "$ref": "#/entities/ConsultantApplication" } },
+    "/consultant_applications/{applicationId}/application_qualifications/{qualification}": { "schema": { "$ref": "#/entities/ApplicationQualification" } },
+    "/consultant_applications/{applicationId}/application_documents/{documentId}": { "schema": { "$ref": "#/entities/ApplicationDocument" } },
+    "/consultations/{consultationId}": { "schema": { "$ref": "#/entities/Consultation" } },
+    "/consultations/{consultationId}/consultation_shared_data/{dataType}": { "schema": { "$ref": "#/entities/ConsultationSharedData" } },
+    "/consultations/{consultationId}/chat_messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" } }
+  }
+}
